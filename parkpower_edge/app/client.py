@@ -6,7 +6,7 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.2.0"
+AGENT_VERSION = "0.2.1"
 CAPABILITIES = [
     "buffered_meter_readings",
     "heartbeat",

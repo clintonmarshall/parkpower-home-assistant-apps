@@ -21,7 +21,7 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.2.0` adds outbound-only entity inventory, scheduled meter delivery
+Version `0.2.1` adds outbound-only entity inventory, scheduled meter delivery
 with a disk-backed offline queue, and tightly scoped meter-reset commands.
 Reset commands can only press the exact `Reset Meter Reading` button mapped to
 an outlet, must verify the persistent energy register is near zero, and upload

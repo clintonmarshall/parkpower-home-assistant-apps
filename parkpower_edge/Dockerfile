@@ -11,4 +11,4 @@ COPY run.sh /run.sh
 RUN chmod 755 /run.sh
 
 EXPOSE 8099
-ENTRYPOINT ["/run.sh"]
+CMD ["/run.sh"]

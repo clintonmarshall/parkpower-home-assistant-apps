@@ -1,5 +1,5 @@
 name: ParkPower Edge
-version: "0.2.0"
+version: "0.2.1"
 slug: parkpower_edge
 description: Securely pairs this Home Assistant site with ParkPower Platform.
 url: https://github.com/clintonmarshall/parkpower-home-assistant-apps
