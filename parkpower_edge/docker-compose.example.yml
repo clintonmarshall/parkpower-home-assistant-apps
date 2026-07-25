@@ -1,0 +1,17 @@
+services:
+  parkpower-edge:
+    build: .
+    restart: unless-stopped
+    environment:
+      PARKPOWER_URL: https://parkpower.example.com
+      PARKPOWER_PAIRING_CODE: PP-REPLACE-WITH-CODE
+      PARKPOWER_AGENT_NAME: Primary Home Assistant
+      HOME_ASSISTANT_URL: http://homeassistant:8123
+      HOME_ASSISTANT_TOKEN: replace-with-a-long-lived-access-token
+    volumes:
+      - parkpower_edge_data:/data
+    ports:
+      - "127.0.0.1:8099:8099"
+
+volumes:
+  parkpower_edge_data:
