@@ -1,13 +1,20 @@
 import asyncio
 import logging
 import signal
+import time
 from datetime import datetime, timezone
 
 import httpx
 
 from .client import ParkPowerClient
+from .buffer import ReadingBuffer
 from .config import AgentConfig
-from .home_assistant import read_home_assistant_info
+from .home_assistant import (
+    press_reset_meter_reading,
+    read_home_assistant_info,
+    read_inventory,
+    read_meter_readings,
+)
 from .identity import IdentityStore
 from .status import AgentStatus, start_status_server
 
@@ -22,6 +29,7 @@ async def run() -> None:
     config = AgentConfig.load()
     identity_store = IdentityStore(config.data_directory)
     identity = identity_store.load_or_create()
+    reading_buffer = ReadingBuffer(config.data_directory)
     client = ParkPowerClient(config)
     status = AgentStatus()
     status.site_name = identity.site_name
@@ -33,6 +41,8 @@ async def run() -> None:
         loop.add_signal_handler(signal_name, stopping.set)
 
     interval = config.heartbeat_seconds
+    next_inventory_at = 0.0
+    next_reading_at = 0.0
     while not stopping.is_set():
         try:
             info = await read_home_assistant_info(config)
@@ -53,6 +63,70 @@ async def run() -> None:
                 LOGGER.info("Paired with %s / %s", paired.organisation_name, paired.site_name)
 
             interval = await client.heartbeat(identity, info)
+            remote_config = await client.configuration(identity)
+            monotonic_now = time.monotonic()
+            if monotonic_now >= next_inventory_at:
+                await client.sync_inventory(
+                    identity,
+                    await read_inventory(config),
+                )
+                next_inventory_at = monotonic_now + int(
+                    remote_config["inventory_interval_seconds"]
+                )
+            if monotonic_now >= next_reading_at:
+                reading_buffer.append(
+                    await read_meter_readings(
+                        config,
+                        remote_config["outlets"],
+                    )
+                )
+                buffered = reading_buffer.load()
+                if buffered:
+                    await client.upload_readings(identity, buffered)
+                    reading_buffer.clear()
+                next_reading_at = monotonic_now + int(
+                    remote_config["reading_interval_seconds"]
+                )
+            allowed = {
+                outlet.get("reset_button_entity_id"): outlet
+                for outlet in remote_config["outlets"]
+                if outlet.get("reset_button_entity_id")
+            }
+            for command in await client.commands(identity):
+                outlet = allowed.get(command["entity_id"])
+                if (
+                    command.get("command_type") != "button.press"
+                    or not outlet
+                    or outlet["outlet_id"] != command["outlet_id"]
+                    or outlet["energy_entity_id"] != command["energy_entity_id"]
+                ):
+                    await client.acknowledge_command(
+                        identity,
+                        command["id"],
+                        success=False,
+                        message="Command rejected by the local outlet allow-list.",
+                    )
+                    continue
+                try:
+                    value = await press_reset_meter_reading(
+                        config,
+                        button_entity_id=command["entity_id"],
+                        energy_entity_id=command["energy_entity_id"],
+                    )
+                    await client.acknowledge_command(
+                        identity,
+                        command["id"],
+                        success=True,
+                        message="button.press executed and near-zero reading verified",
+                        energy_kwh=str(value),
+                    )
+                except (httpx.HTTPError, RuntimeError, ValueError) as command_error:
+                    await client.acknowledge_command(
+                        identity,
+                        command["id"],
+                        success=False,
+                        message=str(command_error)[:500],
+                    )
             status.state = "online"
             status.last_success_at = datetime.now(timezone.utc).isoformat()
             status.last_error = info.error

@@ -43,6 +43,14 @@ class AgentConfig:
             options.get("heartbeat_seconds")
             or os.getenv("PARKPOWER_HEARTBEAT_SECONDS", "60")
         )
+        direct_home_assistant_url = os.getenv(
+            "HOME_ASSISTANT_URL", ""
+        ).rstrip("/")
+        if (
+            direct_home_assistant_url
+            and not direct_home_assistant_url.endswith("/api")
+        ):
+            direct_home_assistant_url = f"{direct_home_assistant_url}/api"
         return cls(
             parkpower_url=parkpower_url,
             pairing_code=str(
@@ -64,7 +72,7 @@ class AgentConfig:
             home_assistant_url=(
                 "http://supervisor/core/api"
                 if supervisor_mode
-                else os.getenv("HOME_ASSISTANT_URL", "").rstrip("/")
+                else direct_home_assistant_url
             ),
             home_assistant_token=(
                 supervisor_token

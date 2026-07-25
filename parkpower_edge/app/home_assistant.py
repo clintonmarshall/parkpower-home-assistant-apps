@@ -1,6 +1,13 @@
+import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import json
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+import websockets
+from websockets.exceptions import WebSocketException
 
 from .config import AgentConfig
 
@@ -12,6 +19,17 @@ class HomeAssistantInfo:
     error: str | None = None
 
 
+def _endpoint(config: AgentConfig, path: str) -> str:
+    return f"{config.home_assistant_url.rstrip('/')}/{path.lstrip('/')}"
+
+
+def _headers(config: AgentConfig) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {config.home_assistant_token}",
+        "Content-Type": "application/json",
+    }
+
+
 async def read_home_assistant_info(config: AgentConfig) -> HomeAssistantInfo:
     if not config.home_assistant_url or not config.home_assistant_token:
         return HomeAssistantInfo(
@@ -19,11 +37,7 @@ async def read_home_assistant_info(config: AgentConfig) -> HomeAssistantInfo:
             installation_type=None,
             error="Home Assistant URL/token is not configured",
         )
-    endpoint = (
-        f"{config.home_assistant_url}/config"
-        if config.supervisor_mode
-        else f"{config.home_assistant_url}/api/config"
-    )
+    endpoint = _endpoint(config, "config")
     try:
         async with httpx.AsyncClient(
             timeout=15,
@@ -31,7 +45,7 @@ async def read_home_assistant_info(config: AgentConfig) -> HomeAssistantInfo:
         ) as client:
             response = await client.get(
                 endpoint,
-                headers={"Authorization": f"Bearer {config.home_assistant_token}"},
+                headers=_headers(config),
             )
             response.raise_for_status()
             result = response.json()
@@ -45,3 +59,225 @@ async def read_home_assistant_info(config: AgentConfig) -> HomeAssistantInfo:
             installation_type=None,
             error=f"Home Assistant probe failed: {type(exc).__name__}",
         )
+
+
+async def read_states(config: AgentConfig) -> list[dict]:
+    async with httpx.AsyncClient(timeout=20, verify=config.verify_tls) as client:
+        response = await client.get(
+            _endpoint(config, "states"),
+            headers=_headers(config),
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+async def read_registry_inventory(
+    config: AgentConfig,
+) -> tuple[list[dict], list[dict]]:
+    parsed = urlsplit(config.home_assistant_url)
+    if config.supervisor_mode:
+        path = parsed.path.removesuffix("/api") + "/websocket"
+    else:
+        path = parsed.path.rstrip("/") + "/websocket"
+    websocket_url = urlunsplit(
+        (
+            "wss" if parsed.scheme == "https" else "ws",
+            parsed.netloc,
+            path,
+            "",
+            "",
+        )
+    )
+    async with websockets.connect(
+        websocket_url,
+        open_timeout=20,
+        close_timeout=5,
+    ) as socket:
+        await socket.recv()
+        await socket.send(
+            json.dumps(
+                {
+                    "type": "auth",
+                    "access_token": config.home_assistant_token,
+                }
+            )
+        )
+        authenticated = json.loads(await socket.recv())
+        if authenticated.get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant registry authentication failed")
+        results = []
+        for message_id, command in enumerate(
+            ("config/entity_registry/list", "config/device_registry/list"),
+            start=1,
+        ):
+            await socket.send(
+                json.dumps({"id": message_id, "type": command})
+            )
+            response = json.loads(await socket.recv())
+            if not response.get("success"):
+                raise RuntimeError(f"Home Assistant denied {command}")
+            results.append(response.get("result") or [])
+    return results[0], results[1]
+
+
+async def read_inventory(config: AgentConfig) -> list[dict]:
+    states = await read_states(config)
+    try:
+        entity_registry, device_registry = await read_registry_inventory(config)
+    except (OSError, RuntimeError, TimeoutError, WebSocketException):
+        entity_registry, device_registry = [], []
+    entity_by_id = {
+        str(item.get("entity_id")): item for item in entity_registry
+    }
+    device_by_id = {
+        str(item.get("id")): item for item in device_registry
+    }
+    inventory = []
+    for state in states:
+        entity_id = str(state.get("entity_id") or "")
+        domain, separator, _ = entity_id.partition(".")
+        if not separator or domain not in {"sensor", "switch", "button"}:
+            continue
+        attributes = state.get("attributes") or {}
+        registry = entity_by_id.get(entity_id) or {}
+        device = device_by_id.get(str(registry.get("device_id"))) or {}
+        device_class = str(attributes.get("device_class") or "").casefold()
+        name = str(attributes.get("friendly_name") or "")
+        if domain == "sensor" and device_class not in {
+            "energy",
+            "power",
+            "voltage",
+            "current",
+        }:
+            continue
+        if domain == "button" and "reset meter reading" not in (
+            f"{name} {entity_id}".replace("_", " ").casefold()
+        ):
+            continue
+        inventory.append(
+            {
+                "entity_id": entity_id,
+                "domain": domain,
+                "device_class": device_class or None,
+                "state_class": attributes.get("state_class"),
+                "unit_of_measurement": attributes.get("unit_of_measurement"),
+                "friendly_name": name or None,
+                "entity_registry_id": registry.get("id") or registry.get("entity_id"),
+                "entity_unique_id": registry.get("unique_id"),
+                "device_id": registry.get("device_id"),
+                "device_name": device.get("name_by_user") or device.get("name"),
+                "last_seen_at": (
+                    state.get("last_updated")
+                    or state.get("last_changed")
+                    or datetime.now(timezone.utc).isoformat()
+                ),
+            }
+        )
+    return inventory
+
+
+def _decimal_state(state: dict | None) -> Decimal | None:
+    if not state or state.get("state") in {None, "unknown", "unavailable"}:
+        return None
+    try:
+        return Decimal(str(state["state"]))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _energy_kwh(state: dict | None) -> Decimal | None:
+    value = _decimal_state(state)
+    if value is None:
+        return None
+    unit = str((state or {}).get("attributes", {}).get("unit_of_measurement") or "kWh")
+    if unit.casefold() == "wh":
+        return value / Decimal("1000")
+    if unit.casefold() == "mwh":
+        return value * Decimal("1000")
+    return value
+
+
+async def read_meter_readings(
+    config: AgentConfig,
+    outlets: list[dict],
+) -> list[dict]:
+    states = {
+        state["entity_id"]: state for state in await read_states(config)
+    }
+    readings = []
+    for outlet in outlets:
+        energy = states.get(outlet["energy_entity_id"])
+        energy_kwh = _energy_kwh(energy)
+        if energy_kwh is None:
+            continue
+        readings.append(
+            {
+                "outlet_id": outlet["outlet_id"],
+                "read_at": (
+                    energy.get("last_updated")
+                    or energy.get("last_changed")
+                    or datetime.now(timezone.utc).isoformat()
+                ),
+                "energy_kwh": str(energy_kwh),
+                "power_w": (
+                    str(value)
+                    if (
+                        value := _decimal_state(
+                            states.get(outlet.get("power_entity_id"))
+                        )
+                    )
+                    is not None
+                    else None
+                ),
+                "voltage_v": (
+                    str(value)
+                    if (
+                        value := _decimal_state(
+                            states.get(outlet.get("voltage_entity_id"))
+                        )
+                    )
+                    is not None
+                    else None
+                ),
+                "current_a": (
+                    str(value)
+                    if (
+                        value := _decimal_state(
+                            states.get(outlet.get("current_entity_id"))
+                        )
+                    )
+                    is not None
+                    else None
+                ),
+            }
+        )
+    return readings
+
+
+async def press_reset_meter_reading(
+    config: AgentConfig,
+    *,
+    button_entity_id: str,
+    energy_entity_id: str,
+) -> Decimal:
+    if not button_entity_id.startswith("button."):
+        raise ValueError("Edge command is not an allow-listed button entity")
+    async with httpx.AsyncClient(timeout=20, verify=config.verify_tls) as client:
+        response = await client.post(
+            _endpoint(config, "services/button/press"),
+            headers=_headers(config),
+            json={"entity_id": button_entity_id},
+        )
+        response.raise_for_status()
+        for attempt in range(5):
+            if attempt:
+                await asyncio.sleep(2)
+            state_response = await client.get(
+                _endpoint(config, f"states/{energy_entity_id}"),
+                headers=_headers(config),
+            )
+            state_response.raise_for_status()
+            value = _energy_kwh(state_response.json())
+            if value is not None and value <= Decimal("0.01"):
+                return value
+    raise RuntimeError("Reset command executed but near-zero reading was not verified")

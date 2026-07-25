@@ -21,9 +21,11 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.1.0` implements secure site pairing, revocable agent identity,
-heartbeat status and Home Assistant version reporting. Inventory discovery and
-buffered meter delivery are the next capabilities.
+Version `0.2.0` adds outbound-only entity inventory, scheduled meter delivery
+with a disk-backed offline queue, and tightly scoped meter-reset commands.
+Reset commands can only press the exact `Reset Meter Reading` button mapped to
+an outlet, must verify the persistent energy register is near zero, and upload
+an immediate reading and idempotent acknowledgement.
 
 This repository contains no customer credentials, ParkPower environment files,
 Home Assistant tokens or NetBird setup keys.

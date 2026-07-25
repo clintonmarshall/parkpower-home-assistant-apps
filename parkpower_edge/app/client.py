@@ -6,8 +6,14 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.1.0"
-CAPABILITIES = ["heartbeat", "home_assistant_api"]
+AGENT_VERSION = "0.2.0"
+CAPABILITIES = [
+    "buffered_meter_readings",
+    "heartbeat",
+    "home_assistant_api",
+    "inventory_sync",
+    "scoped_button_press",
+]
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,71 @@ class ParkPowerClient:
             )
             response.raise_for_status()
             return int(response.json()["heartbeat_seconds"])
+
+    async def configuration(self, identity: AgentIdentity) -> dict:
+        async with self._client() as client:
+            response = await client.get(
+                "/api/edge/config",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def sync_inventory(
+        self,
+        identity: AgentIdentity,
+        entities: list[dict],
+    ) -> None:
+        async with self._client() as client:
+            response = await client.post(
+                "/api/edge/inventory",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+                json={"entities": entities},
+            )
+            response.raise_for_status()
+
+    async def upload_readings(
+        self,
+        identity: AgentIdentity,
+        readings: list[dict],
+    ) -> None:
+        async with self._client() as client:
+            response = await client.post(
+                "/api/edge/readings",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+                json={"readings": readings},
+            )
+            response.raise_for_status()
+
+    async def commands(self, identity: AgentIdentity) -> list[dict]:
+        async with self._client() as client:
+            response = await client.get(
+                "/api/edge/commands",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+            )
+            response.raise_for_status()
+            return response.json()["commands"]
+
+    async def acknowledge_command(
+        self,
+        identity: AgentIdentity,
+        command_id: str,
+        *,
+        success: bool,
+        message: str,
+        energy_kwh: str | None = None,
+    ) -> None:
+        async with self._client() as client:
+            response = await client.post(
+                f"/api/edge/commands/{command_id}/acknowledge",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+                json={
+                    "success": success,
+                    "message": message,
+                    "energy_kwh": energy_kwh,
+                },
+            )
+            response.raise_for_status()
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
