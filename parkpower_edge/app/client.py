@@ -7,9 +7,10 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.4.0"
+AGENT_VERSION = "0.5.0"
 BASE_CAPABILITIES = [
     "buffered_meter_readings",
+    "credential_recovery",
     "fleet_diagnostics",
     "heartbeat",
     "home_assistant_api",
@@ -22,6 +23,15 @@ BASE_CAPABILITIES = [
 @dataclass(frozen=True)
 class PairResult:
     agent_id: str
+    agent_token: str
+    recovery_token: str | None
+    organisation_name: str
+    site_name: str
+    heartbeat_seconds: int
+
+
+@dataclass(frozen=True)
+class RecoveryResult:
     agent_token: str
     organisation_name: str
     site_name: str
@@ -61,6 +71,35 @@ class ParkPowerClient:
             result = response.json()
         return PairResult(
             agent_id=result["agent_id"],
+            agent_token=result["agent_token"],
+            recovery_token=result.get("recovery_token"),
+            organisation_name=result["organisation_name"],
+            site_name=result["site_name"],
+            heartbeat_seconds=result["heartbeat_seconds"],
+        )
+
+    async def enrol_recovery(self, identity: AgentIdentity) -> str:
+        async with self._client() as client:
+            response = await client.post(
+                "/api/edge/recovery/enrol",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+            )
+            response.raise_for_status()
+            return str(response.json()["recovery_token"])
+
+    async def recover(self, identity: AgentIdentity) -> RecoveryResult:
+        async with self._client() as client:
+            response = await client.post(
+                "/api/edge/recover",
+                json={
+                    "agent_id": identity.agent_id,
+                    "installation_id": identity.installation_id,
+                    "recovery_token": identity.recovery_token,
+                },
+            )
+            response.raise_for_status()
+            result = response.json()
+        return RecoveryResult(
             agent_token=result["agent_token"],
             organisation_name=result["organisation_name"],
             site_name=result["site_name"],

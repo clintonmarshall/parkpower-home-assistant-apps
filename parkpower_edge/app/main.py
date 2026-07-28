@@ -31,6 +31,7 @@ LOGGER = logging.getLogger("parkpower-edge")
 def apply_pairing(identity, paired, identity_store, status) -> int:
     identity.agent_id = paired.agent_id
     identity.agent_token = paired.agent_token
+    identity.recovery_token = paired.recovery_token
     identity.organisation_name = paired.organisation_name
     identity.site_name = paired.site_name
     identity_store.save(identity)
@@ -38,6 +39,21 @@ def apply_pairing(identity, paired, identity_store, status) -> int:
     status.site_name = paired.site_name
     LOGGER.info("Paired with %s / %s", paired.organisation_name, paired.site_name)
     return paired.heartbeat_seconds
+
+
+def apply_recovery(identity, recovered, identity_store, status) -> int:
+    identity.agent_token = recovered.agent_token
+    identity.organisation_name = recovered.organisation_name
+    identity.site_name = recovered.site_name
+    identity_store.save(identity)
+    status.organisation_name = recovered.organisation_name
+    status.site_name = recovered.site_name
+    LOGGER.info(
+        "Operating credential recovered automatically for %s / %s",
+        recovered.organisation_name,
+        recovered.site_name,
+    )
+    return recovered.heartbeat_seconds
 
 
 async def run() -> None:
@@ -84,25 +100,55 @@ async def run() -> None:
             try:
                 interval = await client.heartbeat(identity, info)
             except httpx.HTTPStatusError as heartbeat_error:
-                if (
-                    heartbeat_error.response.status_code != 401
-                    or not config.pairing_code
-                ):
+                if heartbeat_error.response.status_code != 401:
                     raise
-                try:
-                    paired = await client.pair(identity, info)
-                except httpx.HTTPStatusError as pairing_error:
+                recovered = None
+                if identity.agent_id and identity.recovery_token:
+                    try:
+                        recovered = await client.recover(identity)
+                    except httpx.HTTPStatusError as recovery_error:
+                        if recovery_error.response.status_code not in {
+                            401,
+                            409,
+                        }:
+                            raise
+                        LOGGER.warning(
+                            "Automatic credential recovery was rejected; "
+                            "trying the configured one-time code."
+                        )
+                if recovered is not None:
+                    interval = apply_recovery(
+                        identity,
+                        recovered,
+                        identity_store,
+                        status,
+                    )
+                elif config.pairing_code:
+                    try:
+                        paired = await client.pair(identity, info)
+                    except httpx.HTTPStatusError as pairing_error:
+                        raise RuntimeError(
+                            "Edge credential and configured pairing code were "
+                            "rejected. Use Reset credential or Replace "
+                            "installation in ParkPower admin."
+                        ) from pairing_error
+                    interval = apply_pairing(
+                        identity,
+                        paired,
+                        identity_store,
+                        status,
+                    )
+                else:
                     raise RuntimeError(
-                        "Edge credential was rejected. Generate and enter a "
-                        "new one-time pairing code, then restart the App."
-                    ) from pairing_error
-                interval = apply_pairing(
-                    identity,
-                    paired,
-                    identity_store,
-                    status,
-                )
+                        "Edge credential was rejected and automatic recovery "
+                        "is unavailable. Use Replace installation in "
+                        "ParkPower admin."
+                    )
                 interval = await client.heartbeat(identity, info)
+            if not identity.recovery_token:
+                identity.recovery_token = await client.enrol_recovery(identity)
+                identity_store.save(identity)
+                LOGGER.info("Automatic credential recovery enrolled")
             platform_latency_ms = int(
                 (time.monotonic() - platform_started_at) * 1000
             )

@@ -21,12 +21,19 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.4.0` provides outbound-only entity inventory, scheduled meter
+Version `0.5.0` provides outbound-only entity inventory, scheduled meter
 delivery with a disk-backed offline queue, scoped meter-reset and outlet-switch
 commands, privacy-bounded fleet diagnostics, and explicitly requested
 off-device Home Assistant backup transport. Backup archives are streamed to
 ParkPower and verified with SHA-256; enable Home Assistant backup encryption
 and keep its emergency kit separately.
+
+Edge now enrols a separate recovery credential in its protected `/data`
+directory. If an administrator resets the normal operating credential, Edge
+recovers automatically without a new pairing code. Changing a ParkPower domain
+requires only a URL update. A Home Assistant backup restore preserves the Edge
+identity; a completely fresh install can use a one-time **Replace
+installation** code while retaining the existing ParkPower agent history.
 
 The App uses Home Assistant's dedicated Supervisor `backup` role. It does not
 request the broader manager or administrator roles and cannot execute arbitrary

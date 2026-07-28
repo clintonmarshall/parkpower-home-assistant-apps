@@ -9,6 +9,20 @@ need to create or paste a Home Assistant long-lived token. The pairing code is
 single-use; ParkPower returns a site-scoped agent credential once and the App
 stores it in its protected `/data` directory.
 
+Version 0.5 stores a separate high-entropy recovery credential in `/data`.
+ParkPower stores only its keyed digest. If the normal operating credential is
+reset or rejected, Edge automatically exchanges the recovery credential for a
+new operating credential. An administrator can test this from **ParkPower →
+Edge connections → Reset credential** without changing Home Assistant
+configuration.
+
+Changing the ParkPower domain does not require re-pairing. Update only
+`parkpower_url`, save and restart the App. A Home Assistant backup restore keeps
+the Edge identity and recovery credential. For a completely fresh installation
+where `/data` is unavailable, choose **Replace installation** in ParkPower; its
+single-use code moves the existing agent record and history to the new
+installation instead of creating a duplicate.
+
 ParkPower Edge includes outbound-only entity inventory sync and a disk-backed queue for
 scheduled meter readings. ParkPower supplies only the paired site's outlet
 mappings. If the portal is unavailable, up to 5,000 de-duplicated readings are

@@ -10,6 +10,7 @@ class AgentIdentity:
     installation_id: str
     agent_id: str | None = None
     agent_token: str | None = None
+    recovery_token: str | None = None
     organisation_name: str | None = None
     site_name: str | None = None
 
