@@ -14,6 +14,7 @@ from .home_assistant import (
     read_home_assistant_info,
     read_inventory,
     read_meter_readings,
+    set_outlet_switch,
 )
 from .identity import IdentityStore
 from .status import AgentStatus, start_status_server
@@ -87,19 +88,35 @@ async def run() -> None:
                 next_reading_at = monotonic_now + int(
                     remote_config["reading_interval_seconds"]
                 )
-            allowed = {
+            allowed_resets = {
                 outlet.get("reset_button_entity_id"): outlet
                 for outlet in remote_config["outlets"]
                 if outlet.get("reset_button_entity_id")
             }
+            allowed_switches = {
+                outlet.get("switch_entity_id"): outlet
+                for outlet in remote_config["outlets"]
+                if outlet.get("switch_entity_id")
+            }
             for command in await client.commands(identity):
-                outlet = allowed.get(command["entity_id"])
-                if (
-                    command.get("command_type") != "button.press"
-                    or not outlet
-                    or outlet["outlet_id"] != command["outlet_id"]
-                    or outlet["energy_entity_id"] != command["energy_entity_id"]
-                ):
+                command_type = command.get("command_type")
+                outlet = (
+                    allowed_resets.get(command["entity_id"])
+                    if command_type == "button.press"
+                    else allowed_switches.get(command["entity_id"])
+                    if command_type in {"switch.turn_on", "switch.turn_off"}
+                    else None
+                )
+                valid = bool(
+                    outlet
+                    and outlet["outlet_id"] == command["outlet_id"]
+                    and (
+                        command_type != "button.press"
+                        or outlet["energy_entity_id"]
+                        == command["energy_entity_id"]
+                    )
+                )
+                if not valid:
                     await client.acknowledge_command(
                         identity,
                         command["id"],
@@ -108,18 +125,34 @@ async def run() -> None:
                     )
                     continue
                 try:
-                    value = await press_reset_meter_reading(
-                        config,
-                        button_entity_id=command["entity_id"],
-                        energy_entity_id=command["energy_entity_id"],
-                    )
-                    await client.acknowledge_command(
-                        identity,
-                        command["id"],
-                        success=True,
-                        message="button.press executed and near-zero reading verified",
-                        energy_kwh=str(value),
-                    )
+                    if command_type == "button.press":
+                        value = await press_reset_meter_reading(
+                            config,
+                            button_entity_id=command["entity_id"],
+                            energy_entity_id=command["energy_entity_id"],
+                        )
+                        await client.acknowledge_command(
+                            identity,
+                            command["id"],
+                            success=True,
+                            message=(
+                                "button.press executed and near-zero reading verified"
+                            ),
+                            energy_kwh=str(value),
+                        )
+                    else:
+                        action = command_type.removeprefix("switch.turn_")
+                        await set_outlet_switch(
+                            config,
+                            switch_entity_id=command["entity_id"],
+                            action=action,
+                        )
+                        await client.acknowledge_command(
+                            identity,
+                            command["id"],
+                            success=True,
+                            message=f"Home Assistant confirmed switch {action}.",
+                        )
                 except (httpx.HTTPError, RuntimeError, ValueError) as command_error:
                     await client.acknowledge_command(
                         identity,

@@ -6,13 +6,14 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.2.1"
+AGENT_VERSION = "0.3.0"
 CAPABILITIES = [
     "buffered_meter_readings",
     "heartbeat",
     "home_assistant_api",
     "inventory_sync",
     "scoped_button_press",
+    "scoped_switch_control",
 ]
 
 

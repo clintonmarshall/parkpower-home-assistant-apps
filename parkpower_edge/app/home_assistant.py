@@ -204,6 +204,7 @@ async def read_meter_readings(
     states = {
         state["entity_id"]: state for state in await read_states(config)
     }
+    observed_at = datetime.now(timezone.utc).isoformat()
     readings = []
     for outlet in outlets:
         energy = states.get(outlet["energy_entity_id"])
@@ -213,11 +214,7 @@ async def read_meter_readings(
         readings.append(
             {
                 "outlet_id": outlet["outlet_id"],
-                "read_at": (
-                    energy.get("last_updated")
-                    or energy.get("last_changed")
-                    or datetime.now(timezone.utc).isoformat()
-                ),
+                "read_at": observed_at,
                 "energy_kwh": str(energy_kwh),
                 "power_w": (
                     str(value)
@@ -248,6 +245,14 @@ async def read_meter_readings(
                     )
                     is not None
                     else None
+                ),
+                "relay_state": (
+                    str(switch.get("state")).casefold()
+                    if (
+                        (switch := states.get(outlet.get("switch_entity_id")))
+                        and str(switch.get("state")).casefold() in {"on", "off"}
+                    )
+                    else "unknown"
                 ),
             }
         )
@@ -281,3 +286,36 @@ async def press_reset_meter_reading(
             if value is not None and value <= Decimal("0.01"):
                 return value
     raise RuntimeError("Reset command executed but near-zero reading was not verified")
+
+
+async def set_outlet_switch(
+    config: AgentConfig,
+    *,
+    switch_entity_id: str,
+    action: str,
+) -> str:
+    if not switch_entity_id.startswith("switch."):
+        raise ValueError("Edge command is not an allow-listed switch entity")
+    if action not in {"on", "off"}:
+        raise ValueError("Edge switch action must be on or off")
+    async with httpx.AsyncClient(timeout=20, verify=config.verify_tls) as client:
+        response = await client.post(
+            _endpoint(config, f"services/switch/turn_{action}"),
+            headers=_headers(config),
+            json={"entity_id": switch_entity_id},
+        )
+        response.raise_for_status()
+        for attempt in range(5):
+            if attempt:
+                await asyncio.sleep(1)
+            state_response = await client.get(
+                _endpoint(config, f"states/{switch_entity_id}"),
+                headers=_headers(config),
+            )
+            state_response.raise_for_status()
+            actual = str(state_response.json().get("state") or "unknown").casefold()
+            if actual == action:
+                return actual
+    raise RuntimeError(
+        f"Switch command executed but Home Assistant did not confirm '{action}'"
+    )
