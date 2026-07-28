@@ -31,6 +31,15 @@ class ReadingBuffer:
     def clear(self) -> None:
         self._save([])
 
+    def diagnostics(self) -> tuple[int, str | None]:
+        readings = self.load()
+        timestamps = [
+            str(item["read_at"])
+            for item in readings
+            if item.get("read_at")
+        ]
+        return len(readings), min(timestamps) if timestamps else None
+
     def _save(self, readings: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")

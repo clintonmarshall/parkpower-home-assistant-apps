@@ -6,9 +6,11 @@ from datetime import datetime, timezone
 
 import httpx
 
+from .backups import create_supervisor_backup, download_supervisor_backup
 from .client import ParkPowerClient
 from .buffer import ReadingBuffer
 from .config import AgentConfig
+from .diagnostics import diagnostic_payload
 from .home_assistant import (
     press_reset_meter_reading,
     read_home_assistant_info,
@@ -24,6 +26,18 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(message)s",
 )
 LOGGER = logging.getLogger("parkpower-edge")
+
+
+def apply_pairing(identity, paired, identity_store, status) -> int:
+    identity.agent_id = paired.agent_id
+    identity.agent_token = paired.agent_token
+    identity.organisation_name = paired.organisation_name
+    identity.site_name = paired.site_name
+    identity_store.save(identity)
+    status.organisation_name = paired.organisation_name
+    status.site_name = paired.site_name
+    LOGGER.info("Paired with %s / %s", paired.organisation_name, paired.site_name)
+    return paired.heartbeat_seconds
 
 
 async def run() -> None:
@@ -42,28 +56,56 @@ async def run() -> None:
         loop.add_signal_handler(signal_name, stopping.set)
 
     interval = config.heartbeat_seconds
+    runtime_started_at = datetime.now(timezone.utc)
     next_inventory_at = 0.0
     next_reading_at = 0.0
+    next_diagnostic_at = 0.0
     while not stopping.is_set():
         try:
+            home_assistant_started_at = time.monotonic()
             info = await read_home_assistant_info(config)
+            home_assistant_latency_ms = int(
+                (time.monotonic() - home_assistant_started_at) * 1000
+            )
             if not identity.agent_token:
                 if not config.pairing_code:
                     status.state = "waiting_for_pairing_code"
                     status.last_error = "Enter a one-time ParkPower pairing code"
                     raise RuntimeError(status.last_error)
                 paired = await client.pair(identity, info)
-                identity.agent_id = paired.agent_id
-                identity.agent_token = paired.agent_token
-                identity.organisation_name = paired.organisation_name
-                identity.site_name = paired.site_name
-                identity_store.save(identity)
-                interval = paired.heartbeat_seconds
-                status.organisation_name = paired.organisation_name
-                status.site_name = paired.site_name
-                LOGGER.info("Paired with %s / %s", paired.organisation_name, paired.site_name)
+                interval = apply_pairing(
+                    identity,
+                    paired,
+                    identity_store,
+                    status,
+                )
 
-            interval = await client.heartbeat(identity, info)
+            platform_started_at = time.monotonic()
+            try:
+                interval = await client.heartbeat(identity, info)
+            except httpx.HTTPStatusError as heartbeat_error:
+                if (
+                    heartbeat_error.response.status_code != 401
+                    or not config.pairing_code
+                ):
+                    raise
+                try:
+                    paired = await client.pair(identity, info)
+                except httpx.HTTPStatusError as pairing_error:
+                    raise RuntimeError(
+                        "Edge credential was rejected. Generate and enter a "
+                        "new one-time pairing code, then restart the App."
+                    ) from pairing_error
+                interval = apply_pairing(
+                    identity,
+                    paired,
+                    identity_store,
+                    status,
+                )
+                interval = await client.heartbeat(identity, info)
+            platform_latency_ms = int(
+                (time.monotonic() - platform_started_at) * 1000
+            )
             remote_config = await client.configuration(identity)
             monotonic_now = time.monotonic()
             if monotonic_now >= next_inventory_at:
@@ -71,6 +113,9 @@ async def run() -> None:
                     identity,
                     await read_inventory(config),
                 )
+                status.last_inventory_sync_at = datetime.now(
+                    timezone.utc
+                ).isoformat()
                 next_inventory_at = monotonic_now + int(
                     remote_config["inventory_interval_seconds"]
                 )
@@ -85,6 +130,9 @@ async def run() -> None:
                 if buffered:
                     await client.upload_readings(identity, buffered)
                     reading_buffer.clear()
+                    status.last_reading_upload_at = datetime.now(
+                        timezone.utc
+                    ).isoformat()
                 next_reading_at = monotonic_now + int(
                     remote_config["reading_interval_seconds"]
                 )
@@ -98,7 +146,9 @@ async def run() -> None:
                 for outlet in remote_config["outlets"]
                 if outlet.get("switch_entity_id")
             }
-            for command in await client.commands(identity):
+            commands = await client.commands(identity)
+            status.last_command_poll_at = datetime.now(timezone.utc).isoformat()
+            for command in commands:
                 command_type = command.get("command_type")
                 outlet = (
                     allowed_resets.get(command["entity_id"])
@@ -159,6 +209,80 @@ async def run() -> None:
                         command["id"],
                         success=False,
                         message=str(command_error)[:500],
+                    )
+
+            if monotonic_now >= next_diagnostic_at:
+                error_code = None
+                if info.error:
+                    error_code = "home_assistant.probe_failed"
+                elif reading_buffer.diagnostics()[0] >= 4500:
+                    error_code = "reading_buffer.near_capacity"
+                await client.upload_diagnostics(
+                    identity,
+                    diagnostic_payload(
+                        config,
+                        status,
+                        reading_buffer,
+                        runtime_started_at=runtime_started_at,
+                        home_assistant_reachable=info.error is None,
+                        home_assistant_latency_ms=home_assistant_latency_ms,
+                        platform_latency_ms=platform_latency_ms,
+                        error_code=error_code,
+                    ),
+                )
+                status.last_diagnostic_upload_at = datetime.now(
+                    timezone.utc
+                ).isoformat()
+                next_diagnostic_at = monotonic_now + 300
+
+            backup_job = await client.backup_job(identity)
+            if backup_job:
+                supervisor_slug = None
+                status.backup_state = "creating"
+                status.last_backup_error = None
+                try:
+                    supervisor_slug = await create_supervisor_backup(config)
+                    status.backup_state = "uploading"
+                    async with download_supervisor_backup(
+                        config,
+                        supervisor_slug,
+                    ) as backup_response:
+                        result = await client.upload_backup(
+                            identity,
+                            str(backup_job["id"]),
+                            filename=f"{supervisor_slug}.tar",
+                            supervisor_slug=supervisor_slug,
+                            content=backup_response.aiter_bytes(),
+                        )
+                    status.backup_state = "succeeded"
+                    status.last_backup_at = datetime.now(
+                        timezone.utc
+                    ).isoformat()
+                    LOGGER.info(
+                        "Backup %s uploaded (%s bytes, sha256 %s)",
+                        backup_job["id"],
+                        result.get("size_bytes"),
+                        result.get("sha256"),
+                    )
+                except (httpx.HTTPError, RuntimeError, ValueError) as backup_error:
+                    status.backup_state = "failed"
+                    status.last_backup_error = str(backup_error)[:500]
+                    try:
+                        await client.fail_backup(
+                            identity,
+                            str(backup_job["id"]),
+                            message=status.last_backup_error,
+                            supervisor_slug=supervisor_slug,
+                        )
+                    except httpx.HTTPError:
+                        LOGGER.exception(
+                            "Could not report failed backup %s",
+                            backup_job["id"],
+                        )
+                    LOGGER.warning(
+                        "Backup %s failed: %s",
+                        backup_job["id"],
+                        status.last_backup_error,
                     )
             status.state = "online"
             status.last_success_at = datetime.now(timezone.utc).isoformat()

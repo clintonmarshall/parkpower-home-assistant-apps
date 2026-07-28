@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import hashlib
 
 import httpx
 
@@ -6,9 +7,10 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.3.0"
-CAPABILITIES = [
+AGENT_VERSION = "0.4.0"
+BASE_CAPABILITIES = [
     "buffered_meter_readings",
+    "fleet_diagnostics",
     "heartbeat",
     "home_assistant_api",
     "inventory_sync",
@@ -30,6 +32,13 @@ class ParkPowerClient:
     def __init__(self, config: AgentConfig):
         self.config = config
 
+    @property
+    def capabilities(self) -> list[str]:
+        values = list(BASE_CAPABILITIES)
+        if self.config.supervisor_mode:
+            values.append("supervisor_backup")
+        return values
+
     async def pair(
         self,
         identity: AgentIdentity,
@@ -45,7 +54,7 @@ class ParkPowerClient:
                     "agent_version": AGENT_VERSION,
                     "home_assistant_version": info.version,
                     "installation_type": info.installation_type,
-                    "capabilities": CAPABILITIES,
+                    "capabilities": self.capabilities,
                 },
             )
             response.raise_for_status()
@@ -71,7 +80,7 @@ class ParkPowerClient:
                     "agent_version": AGENT_VERSION,
                     "home_assistant_version": info.version,
                     "installation_type": info.installation_type,
-                    "capabilities": CAPABILITIES,
+                    "capabilities": self.capabilities,
                     "last_error": info.error,
                 },
             )
@@ -112,6 +121,85 @@ class ParkPowerClient:
                 json={"readings": readings},
             )
             response.raise_for_status()
+
+    async def upload_diagnostics(
+        self,
+        identity: AgentIdentity,
+        payload: dict,
+    ) -> None:
+        async with self._client() as client:
+            response = await client.post(
+                "/api/edge/diagnostics",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+                json=payload,
+            )
+            response.raise_for_status()
+
+    async def backup_job(self, identity: AgentIdentity) -> dict | None:
+        async with self._client() as client:
+            response = await client.get(
+                "/api/edge/backups/jobs",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+            )
+            response.raise_for_status()
+            return response.json().get("job")
+
+    async def fail_backup(
+        self,
+        identity: AgentIdentity,
+        backup_id: str,
+        *,
+        message: str,
+        supervisor_slug: str | None = None,
+    ) -> None:
+        async with self._client() as client:
+            response = await client.post(
+                f"/api/edge/backups/{backup_id}/fail",
+                headers={"Authorization": f"Bearer {identity.agent_token}"},
+                json={
+                    "message": message[:1000],
+                    "supervisor_slug": supervisor_slug,
+                },
+            )
+            response.raise_for_status()
+
+    async def upload_backup(
+        self,
+        identity: AgentIdentity,
+        backup_id: str,
+        *,
+        filename: str,
+        supervisor_slug: str,
+        content,
+    ) -> dict:
+        hasher = hashlib.sha256()
+
+        async def checksummed_content():
+            async for chunk in content:
+                hasher.update(chunk)
+                yield chunk
+
+        async with httpx.AsyncClient(
+            base_url=self.config.parkpower_url,
+            timeout=None,
+            verify=self.config.verify_tls,
+            follow_redirects=False,
+        ) as client:
+            response = await client.put(
+                f"/api/edge/backups/{backup_id}/content",
+                headers={
+                    "Authorization": f"Bearer {identity.agent_token}",
+                    "Content-Type": "application/x-tar",
+                    "X-Backup-Filename": filename,
+                    "X-Supervisor-Slug": supervisor_slug,
+                },
+                content=checksummed_content(),
+            )
+            response.raise_for_status()
+            result = response.json()
+        if result.get("sha256") != hasher.hexdigest():
+            raise RuntimeError("ParkPower backup checksum verification failed")
+        return result
 
     async def commands(self, identity: AgentIdentity) -> list[dict]:
         async with self._client() as client:

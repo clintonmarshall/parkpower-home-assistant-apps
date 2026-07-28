@@ -21,11 +21,16 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.2.1` adds outbound-only entity inventory, scheduled meter delivery
-with a disk-backed offline queue, and tightly scoped meter-reset commands.
-Reset commands can only press the exact `Reset Meter Reading` button mapped to
-an outlet, must verify the persistent energy register is near zero, and upload
-an immediate reading and idempotent acknowledgement.
+Version `0.4.0` provides outbound-only entity inventory, scheduled meter
+delivery with a disk-backed offline queue, scoped meter-reset and outlet-switch
+commands, privacy-bounded fleet diagnostics, and explicitly requested
+off-device Home Assistant backup transport. Backup archives are streamed to
+ParkPower and verified with SHA-256; enable Home Assistant backup encryption
+and keep its emergency kit separately.
+
+The App uses Home Assistant's dedicated Supervisor `backup` role. It does not
+request the broader manager or administrator roles and cannot execute arbitrary
+Home Assistant services.
 
 This repository contains no customer credentials, ParkPower environment files,
 Home Assistant tokens or NetBird setup keys.

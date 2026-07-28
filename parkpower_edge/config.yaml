@@ -1,5 +1,5 @@
 name: ParkPower Edge
-version: "0.3.0"
+version: "0.4.0"
 slug: parkpower_edge
 description: Securely pairs this Home Assistant site with ParkPower Platform.
 url: https://github.com/clintonmarshall/parkpower-home-assistant-apps
@@ -10,7 +10,7 @@ startup: application
 boot: auto
 init: false
 homeassistant_api: true
-hassio_role: default
+hassio_role: backup
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:ev-station

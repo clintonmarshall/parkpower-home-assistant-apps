@@ -9,7 +9,7 @@ need to create or paste a Home Assistant long-lived token. The pairing code is
 single-use; ParkPower returns a site-scoped agent credential once and the App
 stores it in its protected `/data` directory.
 
-Version 0.2 adds outbound-only entity inventory sync and a disk-backed queue for
+ParkPower Edge includes outbound-only entity inventory sync and a disk-backed queue for
 scheduled meter readings. ParkPower supplies only the paired site's outlet
 mappings. If the portal is unavailable, up to 5,000 de-duplicated readings are
 kept in `/data` and uploaded after connectivity returns.
@@ -20,6 +20,17 @@ returned by the paired-site configuration. It rejects other services, entities
 or outlets, verifies the related energy register is near zero, and uploads an
 immediate reading with an idempotent acknowledgement. It never accepts
 arbitrary Home Assistant service-call payloads.
+
+Version 0.4 adds fleet diagnostics and explicitly requested off-device
+backups. Diagnostics contain only operational measurements such as queue depth,
+disk capacity, uptime and connection latency; they exclude credentials,
+configuration, entity states and logs. A backup request uses Home Assistant's
+dedicated Supervisor `backup` role, streams the Home Assistant archive to
+ParkPower and verifies its SHA-256 digest.
+
+Enable backup encryption in Home Assistant and keep its emergency kit somewhere
+separate. ParkPower does not receive or store the backup encryption key, so an
+encrypted archive cannot be restored without the kit.
 
 Do not expose port 8099 publicly. Home Assistant ingress provides the status
 page through the authenticated Home Assistant interface.
