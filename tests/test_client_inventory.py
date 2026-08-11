@@ -100,5 +100,5 @@ def test_inventory_sync_sends_only_server_contract_fields(monkeypatch):
 
 
 def test_device_reconciliation_capability_has_new_agent_version():
-    assert AGENT_VERSION == "0.6.0"
+    assert AGENT_VERSION == "0.6.1"
     assert "device_reconciliation" in BASE_CAPABILITIES

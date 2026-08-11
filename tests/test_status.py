@@ -89,6 +89,32 @@ def test_render_status_page_has_reconciliation_summary_columns_and_filters():
     assert "data-status='mapping_mismatch'" in page
 
 
+def test_render_status_page_links_to_safe_parkpower_admin_portal():
+    page = render_status_page(
+        {
+            "admin_portal_url": "https://parkpower.example/admin",
+            "device_rows": [],
+        }
+    )
+
+    assert "Open ParkPower Admin" in page
+    assert "href='https://parkpower.example/admin'" in page
+    assert "target='_blank'" in page
+    assert "rel='noopener noreferrer'" in page
+
+
+def test_render_status_page_rejects_unsafe_admin_portal_url():
+    page = render_status_page(
+        {
+            "admin_portal_url": "javascript:alert(1)",
+            "device_rows": [],
+        }
+    )
+
+    assert "Open ParkPower Admin" not in page
+    assert "javascript:alert(1)" not in page
+
+
 def test_mapped_elsewhere_without_local_snapshot_is_not_counted_as_ha_present():
     page = render_status_page(
         {
@@ -225,6 +251,7 @@ def test_health_payload_is_compact_and_excludes_identity_devices_and_tenants():
     status.site_name = "Private site"
     status.last_error = "Tenant Private Resident failed"
     status.agent_version = "1.2.3"
+    status.admin_portal_url = "https://private.example/admin"
     status.replace_device_snapshot(
         [
             {
@@ -252,6 +279,7 @@ def test_health_payload_is_compact_and_excludes_identity_devices_and_tenants():
     assert "device_rows" not in health
     assert "server_snapshot_at" not in health
     assert "device_compared_at" not in health
+    assert "admin_portal_url" not in health
 
 
 def test_replace_device_snapshot_copies_rows_and_replaces_metadata_atomically():

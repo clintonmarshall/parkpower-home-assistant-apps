@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
 from typing import Any
+from urllib.parse import urlsplit
 
 _UNCHANGED = object()
 _RECONCILIATION_STATES = {
@@ -32,6 +33,7 @@ class AgentStatus:
         self.last_backup_at: str | None = None
         self.last_backup_error: str | None = None
         self.agent_version: str | None = None
+        self.admin_portal_url: str | None = None
         self.home_assistant_version: str | None = None
         self.server_snapshot_at: str | None = None
         self.device_compared_at: str | None = None
@@ -75,6 +77,7 @@ class AgentStatus:
                 "last_backup_at": self.last_backup_at,
                 "last_backup_error": self.last_backup_error,
                 "agent_version": self.agent_version,
+                "admin_portal_url": self.admin_portal_url,
                 "home_assistant_version": self.home_assistant_version,
                 "server_snapshot_at": self.server_snapshot_at,
                 "device_compared_at": self.device_compared_at,
@@ -131,6 +134,21 @@ def _has_value(value: Any) -> bool:
 
 def _escape(value: Any, fallback: str = "Not reported") -> str:
     return html.escape(_plain(value, fallback), quote=True)
+
+
+def _safe_http_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    parsed = urlsplit(candidate)
+    if (
+        parsed.scheme.casefold() not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    return candidate
 
 
 def _normalise_status(value: Any) -> str:
@@ -632,6 +650,15 @@ def _device_table_row(view: Mapping[str, Any]) -> str:
 
 def render_status_page(payload: Mapping[str, Any]) -> str:
     """Render a standalone, escaped Home Assistant ingress status page."""
+    admin_portal_url = _safe_http_url(payload.get("admin_portal_url"))
+    admin_portal_link = (
+        "<a class='portal-link' href='"
+        f"{html.escape(admin_portal_url, quote=True)}' target='_blank' "
+        "rel='noopener noreferrer'>Open ParkPower Admin "
+        "<span aria-hidden='true'>&nearr;</span></a>"
+        if admin_portal_url
+        else ""
+    )
     rows_value = payload.get("device_rows")
     if isinstance(rows_value, Sequence) and not isinstance(rows_value, (str, bytes)):
         views = [_row_view(row) for row in rows_value]
@@ -730,7 +757,11 @@ def render_status_page(payload: Mapping[str, Any]) -> str:
     h2 {{ margin-bottom: 14px; font-size: 1.25rem; }}
     .eyebrow {{ color: var(--brand); font-size: .76rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }}
     .lede, .secondary, .table-meta {{ color: var(--muted); }}
-    .lede {{ margin-bottom: 24px; }}
+    .lede {{ margin-bottom: 0; }}
+    .page-header {{ display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }}
+    .portal-link {{ display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 10px 14px; border-radius: 10px; background: var(--brand); color: #fff; font-weight: 750; text-decoration: none; box-shadow: var(--shadow); }}
+    .portal-link:hover {{ filter: brightness(.94); }}
+    .portal-link:focus-visible {{ outline: 3px solid color-mix(in srgb, var(--brand) 30%, transparent); outline-offset: 3px; }}
     .summary-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 28px; }}
     .panel, .table-panel {{ background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }}
     .panel {{ padding: 20px; }}
@@ -779,6 +810,8 @@ def render_status_page(payload: Mapping[str, Any]) -> str:
     }}
     @media (max-width: 720px) {{
       main {{ padding: 20px 12px; }}
+      .page-header {{ align-items: stretch; flex-direction: column; }}
+      .portal-link {{ justify-content: center; width: 100%; }}
       .summary-grid, .metrics, .controls {{ grid-template-columns: 1fr; }}
       .summary-grid .panel:last-child {{ grid-column: auto; }}
       .section-heading {{ align-items: flex-start; flex-direction: column; gap: 4px; }}
@@ -812,10 +845,13 @@ def render_status_page(payload: Mapping[str, Any]) -> str:
 </head>
 <body>
   <main>
-    <header>
-      <p class="eyebrow">Home Assistant ingress</p>
-      <h1>ParkPower Edge</h1>
-      <p class="lede">Connection, backup and device reconciliation status for this Edge installation.</p>
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Home Assistant ingress</p>
+        <h1>ParkPower Edge</h1>
+        <p class="lede">Connection, backup and device reconciliation status for this Edge installation.</p>
+      </div>
+      {admin_portal_link}
     </header>
 
     <section class="summary-grid" aria-label="Agent summary">

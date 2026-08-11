@@ -28,6 +28,8 @@ outlet at the paired ParkPower site and clearly separates:
 
 The view never changes a mapping or assignment. Resolve discrepancies in the
 ParkPower admin screens, where those changes remain validated and audited.
+The **Open ParkPower Admin** shortcut opens the admin dashboard on the
+configured ParkPower server in a new browser tab.
 Per-device and tenant details are rendered only inside authenticated Home
 Assistant ingress; they are excluded from the App's `/health` response and
 ParkPower fleet diagnostic uploads.
