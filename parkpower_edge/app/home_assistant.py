@@ -141,6 +141,7 @@ async def read_inventory(config: AgentConfig) -> list[dict]:
         attributes = state.get("attributes") or {}
         registry = entity_by_id.get(entity_id) or {}
         device = device_by_id.get(str(registry.get("device_id"))) or {}
+        current_state = state.get("state")
         device_class = str(attributes.get("device_class") or "").casefold()
         name = str(attributes.get("friendly_name") or "")
         if domain == "sensor" and device_class not in {
@@ -166,6 +167,18 @@ async def read_inventory(config: AgentConfig) -> list[dict]:
                 "entity_unique_id": registry.get("unique_id"),
                 "device_id": registry.get("device_id"),
                 "device_name": device.get("name_by_user") or device.get("name"),
+                # These fields are intentionally local-only. ParkPowerClient filters
+                # inventory uploads back to the server's InventoryEntity contract.
+                "state": current_state,
+                "available": (
+                    current_state is not None
+                    and str(current_state).casefold()
+                    not in {"unknown", "unavailable"}
+                ),
+                "manufacturer": device.get("manufacturer"),
+                "model": device.get("model"),
+                "sw_version": device.get("sw_version"),
+                "hw_version": device.get("hw_version"),
                 "last_seen_at": (
                     state.get("last_updated")
                     or state.get("last_changed")

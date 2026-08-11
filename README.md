@@ -2,6 +2,10 @@
 
 Official Home Assistant App repository for ParkPower Platform.
 
+Forgejo is the source of truth for branches, pull requests, CI and releases.
+GitHub is the public compatibility mirror used by existing Home Assistant
+installations.
+
 ## Install
 
 1. In Home Assistant, open **Settings → Apps → App Store**.
@@ -21,12 +25,15 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.5.0` provides outbound-only entity inventory, scheduled meter
-delivery with a disk-backed offline queue, scoped meter-reset and outlet-switch
-commands, privacy-bounded fleet diagnostics, and explicitly requested
-off-device Home Assistant backup transport. Backup archives are streamed to
-ParkPower and verified with SHA-256; enable Home Assistant backup encryption
-and keep its emergency kit separately.
+Version `0.6.0` adds a read-only device reconciliation view that compares
+ParkPower server outlets with Home Assistant devices, mapping state, separate
+server and local availability, HA-reported software, bay details and the
+current billing tenant. It also provides outbound-only entity inventory,
+scheduled meter delivery with a disk-backed offline queue, scoped meter-reset
+and outlet-switch commands, privacy-bounded fleet diagnostics, and explicitly
+requested off-device Home Assistant backup transport. Backup archives are
+streamed to ParkPower and verified with SHA-256; enable Home Assistant backup
+encryption and keep its emergency kit separately.
 
 Edge now enrols a separate recovery credential in its protected `/data`
 directory. If an administrator resets the normal operating credential, Edge

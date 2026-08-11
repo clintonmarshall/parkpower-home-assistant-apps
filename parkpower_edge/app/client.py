@@ -7,10 +7,11 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.5.0"
+AGENT_VERSION = "0.6.0"
 BASE_CAPABILITIES = [
     "buffered_meter_readings",
     "credential_recovery",
+    "device_reconciliation",
     "fleet_diagnostics",
     "heartbeat",
     "home_assistant_api",
@@ -18,6 +19,23 @@ BASE_CAPABILITIES = [
     "scoped_button_press",
     "scoped_switch_control",
 ]
+
+# Keep this in lockstep with apps/api/app/routes/edge.py::InventoryEntity.
+# read_inventory also returns local status and device metadata used by the Edge
+# status page; those fields must not make the inventory API forward-incompatible.
+INVENTORY_ENTITY_FIELDS = (
+    "entity_id",
+    "domain",
+    "device_class",
+    "state_class",
+    "unit_of_measurement",
+    "friendly_name",
+    "entity_registry_id",
+    "entity_unique_id",
+    "device_id",
+    "device_name",
+    "last_seen_at",
+)
 
 
 @dataclass(frozen=True)
@@ -140,11 +158,19 @@ class ParkPowerClient:
         identity: AgentIdentity,
         entities: list[dict],
     ) -> None:
+        upload_entities = [
+            {
+                field: entity[field]
+                for field in INVENTORY_ENTITY_FIELDS
+                if field in entity
+            }
+            for entity in entities
+        ]
         async with self._client() as client:
             response = await client.post(
                 "/api/edge/inventory",
                 headers={"Authorization": f"Bearer {identity.agent_token}"},
-                json={"entities": entities},
+                json={"entities": upload_entities},
             )
             response.raise_for_status()
 
