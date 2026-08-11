@@ -7,7 +7,7 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.6.1"
+AGENT_VERSION = "0.7.0"
 BASE_CAPABILITIES = [
     "buffered_meter_readings",
     "credential_recovery",
@@ -32,8 +32,10 @@ INVENTORY_ENTITY_FIELDS = (
     "friendly_name",
     "entity_registry_id",
     "entity_unique_id",
+    "integration_domain",
     "device_id",
     "device_name",
+    "parkpower_id",
     "last_seen_at",
 )
 

@@ -63,8 +63,10 @@ def test_inventory_sync_sends_only_server_contract_fields(monkeypatch):
         "friendly_name": "Bay A Energy",
         "entity_registry_id": "registry-a",
         "entity_unique_id": "unique-a",
+        "integration_domain": "parkpower_ble",
         "device_id": "device-a",
         "device_name": "Bay A",
+        "parkpower_id": "D84BF4",
         "last_seen_at": "2026-08-11T10:00:00+00:00",
         "state": "12.3",
         "available": True,
@@ -100,5 +102,5 @@ def test_inventory_sync_sends_only_server_contract_fields(monkeypatch):
 
 
 def test_device_reconciliation_capability_has_new_agent_version():
-    assert AGENT_VERSION == "0.6.1"
+    assert AGENT_VERSION == "0.7.0"
     assert "device_reconciliation" in BASE_CAPABILITIES
