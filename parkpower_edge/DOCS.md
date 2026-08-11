@@ -16,6 +16,22 @@ new operating credential. An administrator can test this from **ParkPower →
 Edge connections → Reset credential** without changing Home Assistant
 configuration.
 
+Version 0.6 adds a read-only **Device reconciliation** view to the App's ingress
+page. It compares Home Assistant's current device registry with every active
+outlet at the paired ParkPower site and clearly separates:
+
+- present in Home Assistant versus added on the ParkPower server;
+- mapped to this Edge App versus mapped elsewhere or not mapped;
+- Home Assistant availability versus ParkPower's last recorded outlet status;
+- Home Assistant-reported software, model and hardware version; and
+- the current billing tenant, assignment dates and assignment conflicts.
+
+The view never changes a mapping or assignment. Resolve discrepancies in the
+ParkPower admin screens, where those changes remain validated and audited.
+Per-device and tenant details are rendered only inside authenticated Home
+Assistant ingress; they are excluded from the App's `/health` response and
+ParkPower fleet diagnostic uploads.
+
 Changing the ParkPower domain does not require re-pairing. Update only
 `parkpower_url`, save and restart the App. A Home Assistant backup restore keeps
 the Edge identity and recovery credential. For a completely fresh installation
@@ -23,9 +39,11 @@ where `/data` is unavailable, choose **Replace installation** in ParkPower; its
 single-use code moves the existing agent record and history to the new
 installation instead of creating a duplicate.
 
-ParkPower Edge includes outbound-only entity inventory sync and a disk-backed queue for
-scheduled meter readings. ParkPower supplies only the paired site's outlet
-mappings. If the portal is unavailable, up to 5,000 de-duplicated readings are
+ParkPower Edge includes outbound-only entity inventory sync and a disk-backed
+queue for scheduled meter readings. ParkPower supplies the exact paired-agent
+outlet allow-list for readings and commands, plus a read-only site inventory for
+the reconciliation page. The broader inventory never expands the local command
+allow-list. If the portal is unavailable, up to 5,000 de-duplicated readings are
 kept in `/data` and uploaded after connectivity returns.
 
 The App polls for site-scoped commands. Its local allow-list accepts only

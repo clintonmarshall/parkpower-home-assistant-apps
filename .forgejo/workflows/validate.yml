@@ -1,0 +1,32 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  edge:
+    runs-on: linux-amd64
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v6
+      - name: Install Python test environment
+        run: >-
+          apt-get update &&
+          DEBIAN_FRONTEND=noninteractive apt-get install -y
+          --no-install-recommends python3-venv &&
+          rm -rf /var/lib/apt/lists/* &&
+          python3 -m venv /tmp/parkpower-edge-venv &&
+          /tmp/parkpower-edge-venv/bin/python -m pip install pytest
+      - name: Test ParkPower Edge
+        run: /tmp/parkpower-edge-venv/bin/python -m pytest -q tests
+      - name: Compile Python sources
+        run: >-
+          /tmp/parkpower-edge-venv/bin/python -m compileall -q
+          parkpower_edge/app
+      - name: Check release version alignment
+        run: >-
+          test
+          "$(sed -n 's/^version: "\(.*\)"/\1/p' parkpower_edge/config.yaml)"
+          =
+          "$(sed -n 's/^AGENT_VERSION = "\(.*\)"/\1/p' parkpower_edge/app/client.py)"

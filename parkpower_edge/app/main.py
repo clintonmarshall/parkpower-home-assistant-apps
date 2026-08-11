@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 import httpx
 
 from .backups import create_supervisor_backup, download_supervisor_backup
-from .client import ParkPowerClient
+from .client import AGENT_VERSION, ParkPowerClient
 from .buffer import ReadingBuffer
 from .config import AgentConfig
+from .device_status import compare_devices
 from .diagnostics import diagnostic_payload
 from .home_assistant import (
     press_reset_meter_reading,
@@ -63,6 +64,7 @@ async def run() -> None:
     reading_buffer = ReadingBuffer(config.data_directory)
     client = ParkPowerClient(config)
     status = AgentStatus()
+    status.agent_version = AGENT_VERSION
     status.site_name = identity.site_name
     status.organisation_name = identity.organisation_name
     start_status_server(status)
@@ -76,6 +78,7 @@ async def run() -> None:
     next_inventory_at = 0.0
     next_reading_at = 0.0
     next_diagnostic_at = 0.0
+    local_inventory: list[dict] = []
     while not stopping.is_set():
         try:
             home_assistant_started_at = time.monotonic()
@@ -155,16 +158,31 @@ async def run() -> None:
             remote_config = await client.configuration(identity)
             monotonic_now = time.monotonic()
             if monotonic_now >= next_inventory_at:
+                refreshed_inventory = await read_inventory(config)
                 await client.sync_inventory(
                     identity,
-                    await read_inventory(config),
+                    refreshed_inventory,
                 )
+                local_inventory = refreshed_inventory
                 status.last_inventory_sync_at = datetime.now(
                     timezone.utc
                 ).isoformat()
                 next_inventory_at = monotonic_now + int(
                     remote_config["inventory_interval_seconds"]
                 )
+            server_devices = remote_config.get("server_devices")
+            if not isinstance(server_devices, list):
+                # Older ParkPower servers only return the operational outlet
+                # allow-list. Keeping this fallback makes the new Edge App safe
+                # to roll out before the server is upgraded.
+                server_devices = remote_config.get("outlets") or []
+            status.replace_device_snapshot(
+                device_rows=compare_devices(server_devices, local_inventory),
+                server_snapshot_at=remote_config.get("server_time"),
+                device_compared_at=datetime.now(timezone.utc).isoformat(),
+                home_assistant_version=info.version,
+                agent_version=AGENT_VERSION,
+            )
             if monotonic_now >= next_reading_at:
                 reading_buffer.append(
                     await read_meter_readings(
