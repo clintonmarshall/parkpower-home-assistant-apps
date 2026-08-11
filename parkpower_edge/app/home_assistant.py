@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
+import re
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -10,6 +11,9 @@ import websockets
 from websockets.exceptions import WebSocketException
 
 from .config import AgentConfig
+
+
+PARKPOWER_ID_PATTERN = re.compile(r"^[0-9A-F]{6}$")
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,54 @@ async def read_registry_inventory(
     return results[0], results[1]
 
 
+def _normalise_parkpower_id(value: object) -> str | None:
+    candidate = re.sub(r"[\s:-]", "", str(value or "").strip().upper())
+    return candidate if PARKPOWER_ID_PATTERN.fullmatch(candidate) else None
+
+
+def _parkpower_ids_by_device(
+    states: list[dict],
+    entity_by_id: dict[str, dict],
+    device_by_id: dict[str, dict],
+) -> dict[str, str]:
+    """Resolve only unambiguous firmware or ParkPower-owned device identities."""
+    candidates: dict[str, set[str]] = {}
+
+    def add(device_id: object, value: object) -> None:
+        normalised = _normalise_parkpower_id(value)
+        if device_id and normalised:
+            candidates.setdefault(str(device_id), set()).add(normalised)
+
+    for device_id, device in device_by_id.items():
+        for identifier in device.get("identifiers") or []:
+            if (
+                isinstance(identifier, (list, tuple))
+                and len(identifier) == 2
+                and str(identifier[0]).casefold() == "parkpower_ble"
+            ):
+                add(device_id, identifier[1])
+
+    for state in states:
+        entity_id = str(state.get("entity_id") or "")
+        registry = entity_by_id.get(entity_id) or {}
+        attributes = state.get("attributes") or {}
+        original_name = str(registry.get("original_name") or "").strip().casefold()
+        friendly_name = str(attributes.get("friendly_name") or "").strip().casefold()
+        is_identity_sensor = (
+            original_name == "parkpower id"
+            or friendly_name.endswith(" parkpower id")
+            or entity_id.endswith("_parkpower_id")
+        )
+        if is_identity_sensor:
+            add(registry.get("device_id"), state.get("state"))
+
+    return {
+        device_id: next(iter(values))
+        for device_id, values in candidates.items()
+        if len(values) == 1
+    }
+
+
 async def read_inventory(config: AgentConfig) -> list[dict]:
     states = await read_states(config)
     try:
@@ -132,6 +184,11 @@ async def read_inventory(config: AgentConfig) -> list[dict]:
     device_by_id = {
         str(item.get("id")): item for item in device_registry
     }
+    parkpower_ids = _parkpower_ids_by_device(
+        states,
+        entity_by_id,
+        device_by_id,
+    )
     inventory = []
     for state in states:
         entity_id = str(state.get("entity_id") or "")
@@ -165,8 +222,12 @@ async def read_inventory(config: AgentConfig) -> list[dict]:
                 "friendly_name": name or None,
                 "entity_registry_id": registry.get("id") or registry.get("entity_id"),
                 "entity_unique_id": registry.get("unique_id"),
+                "integration_domain": registry.get("platform"),
                 "device_id": registry.get("device_id"),
                 "device_name": device.get("name_by_user") or device.get("name"),
+                "parkpower_id": parkpower_ids.get(
+                    str(registry.get("device_id"))
+                ),
                 # These fields are intentionally local-only. ParkPowerClient filters
                 # inventory uploads back to the server's InventoryEntity contract.
                 "state": current_state,

@@ -34,6 +34,14 @@ Per-device and tenant details are rendered only inside authenticated Home
 Assistant ingress; they are excluded from the App's `/health` response and
 ParkPower fleet diagnostic uploads.
 
+Version 0.7 recognises the stable six-character ParkPower ID reported by both
+the ESPHome firmware and the ParkPower BLE fleet integration. This lets the
+ParkPower server map the integration's unified cumulative energy sensor while
+keeping relay switching and `Reset Meter Reading` on the authenticated native
+ESPHome device. A cross-device mapping is accepted only when both devices have
+the same unambiguous ParkPower ID; mismatched or conflicting identities are
+rejected.
+
 Changing the ParkPower domain does not require re-pairing. Update only
 `parkpower_url`, save and restart the App. A Home Assistant backup restore keeps
 the Edge identity and recovery credential. For a completely fresh installation
