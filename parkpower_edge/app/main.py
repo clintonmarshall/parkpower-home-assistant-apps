@@ -65,6 +65,7 @@ async def run() -> None:
     client = ParkPowerClient(config)
     status = AgentStatus()
     status.agent_version = AGENT_VERSION
+    status.admin_portal_url = config.admin_portal_url
     status.site_name = identity.site_name
     status.organisation_name = identity.organisation_name
     start_status_server(status)

@@ -7,7 +7,7 @@ from .config import AgentConfig
 from .home_assistant import HomeAssistantInfo
 from .identity import AgentIdentity
 
-AGENT_VERSION = "0.6.0"
+AGENT_VERSION = "0.6.1"
 BASE_CAPABILITIES = [
     "buffered_meter_readings",
     "credential_recovery",

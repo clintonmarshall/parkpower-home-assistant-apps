@@ -2,6 +2,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 
 def _boolean(value: object, default: bool = True) -> bool:
@@ -23,6 +24,19 @@ class AgentConfig:
     home_assistant_url: str
     home_assistant_token: str
     supervisor_mode: bool
+
+    @property
+    def admin_portal_url(self) -> str | None:
+        """Return the credential-free ParkPower admin URL for this server."""
+        parsed = urlsplit(self.parkpower_url)
+        if (
+            parsed.scheme.casefold() not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return None
+        return urlunsplit((parsed.scheme, parsed.netloc, "/admin", "", ""))
 
     @classmethod
     def load(cls) -> "AgentConfig":
