@@ -17,7 +17,8 @@ jobs:
           --no-install-recommends python3-venv &&
           rm -rf /var/lib/apt/lists/* &&
           python3 -m venv /tmp/parkpower-edge-venv &&
-          /tmp/parkpower-edge-venv/bin/python -m pip install pytest
+          /tmp/parkpower-edge-venv/bin/python -m pip install
+          pytest httpx==0.28.1 websockets==16.1
       - name: Test ParkPower Edge
         run: /tmp/parkpower-edge-venv/bin/python -m pytest -q tests
       - name: Compile Python sources
