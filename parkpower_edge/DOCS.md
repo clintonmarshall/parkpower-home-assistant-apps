@@ -9,6 +9,12 @@ need to create or paste a Home Assistant long-lived token. The pairing code is
 single-use; ParkPower returns a site-scoped agent credential once and the App
 stores it in its protected `/data` directory.
 
+After the App reports online and automatic recovery is enrolled, return to the
+App configuration, clear the consumed pairing-code field and save. Restart the
+App in an approved change window and confirm that the same agent identity comes
+online without a new code. Do not clear `/data`: it contains the operating and
+recovery identity that makes the pairing code unnecessary.
+
 Version 0.5 stores a separate high-entropy recovery credential in `/data`.
 ParkPower stores only its keyed digest. If the normal operating credential is
 reset or rejected, Edge automatically exchanges the recovery credential for a

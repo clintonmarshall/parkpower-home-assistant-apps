@@ -18,6 +18,10 @@ installations.
 5. In ParkPower, open **Admin → ParkPower Edge**, choose the organisation and
    site, and generate a one-time pairing code.
 6. Configure the App with the ParkPower URL and pairing code, then start it.
+7. When Edge is online and its recovery credential is enrolled, edit the App
+   configuration, clear the consumed pairing-code field and save. During an
+   approved change window, restart the App and confirm the same Edge agent
+   returns online without a new code.
 
 ParkPower Edge makes outbound HTTPS connections to ParkPower. Home Assistant
 OS/Supervised provides its Home Assistant API credential automatically; no
@@ -49,6 +53,8 @@ recovers automatically without a new pairing code. Changing a ParkPower domain
 requires only a URL update. A Home Assistant backup restore preserves the Edge
 identity; a completely fresh install can use a one-time **Replace
 installation** code while retaining the existing ParkPower agent history.
+Once initial pairing and recovery enrolment have succeeded, the single-use
+pairing code is no longer required and should not remain saved in App options.
 
 The App uses Home Assistant's dedicated Supervisor `backup` role. It does not
 request the broader manager or administrator roles and cannot execute arbitrary
