@@ -25,7 +25,15 @@ long-lived Home Assistant token is entered into the App.
 
 ## Current capability
 
-Version `0.6.0` adds a read-only device reconciliation view that compares
+Version `0.7.0` recognises the stable six-character ParkPower ID on the native
+ESPHome control device and the ParkPower BLE fleet integration's separate
+unified telemetry device. This lets the platform map billing to one cumulative
+`Meter Reading` that prefers native Wi-Fi/API data and falls back to passive
+BLE, while switching and `Reset Meter Reading` remain on authenticated ESPHome.
+Cross-device mapping fails closed unless both devices report the same
+unambiguous ParkPower ID.
+
+The App also provides a read-only device reconciliation view that compares
 ParkPower server outlets with Home Assistant devices, mapping state, separate
 server and local availability, HA-reported software, bay details and the
 current billing tenant. It also provides outbound-only entity inventory,
@@ -48,3 +56,5 @@ Home Assistant services.
 
 This repository contains no customer credentials, ParkPower environment files,
 Home Assistant tokens or NetBird setup keys.
+
+Release and compatibility checks are defined in [RELEASING.md](RELEASING.md).
